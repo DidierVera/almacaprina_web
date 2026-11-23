@@ -1,9 +1,11 @@
 // Alma Caprina API. Run:  cd server; npm start   (or npm run dev to restart on every change)
 import { createServer } from 'node:http';
 import { applyCors, HttpError, send } from './http.mjs';
+import { adminRoutes } from './routes-admin.mjs';
+import { authRoutes } from './routes-auth.mjs';
 import { publicRoutes } from './routes-public.mjs';
 
-const ROUTES = [...publicRoutes].map(([method, pattern, handler]) => ({
+const ROUTES = [...publicRoutes, ...authRoutes, ...adminRoutes].map(([method, pattern, handler]) => ({
   method,
   handler,
   regex: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`),

@@ -1,0 +1,102 @@
+{
+  "info": {
+    "name": "Alma Caprina · API del panel (etapa 3)",
+    "description": "Antes: crea tu administrador (npm run admin:create -- tucorreo@gmail.com), reinicia el servidor (npm start) y escribe tu correo y contraseña en las variables adminEmail y adminPassword de esta colección. Ejecuta primero 'Iniciar sesión': guarda el token para las demás.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }] },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "adminEmail", "value": "" },
+    { "key": "adminPassword", "value": "" },
+    { "key": "adminToken", "value": "" },
+    { "key": "orderId", "value": "" },
+    { "key": "productId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Iniciar sesión",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/auth/login",
+        "body": { "mode": "raw", "raw": "{ \"email\": \"{{adminEmail}}\", \"password\": \"{{adminPassword}}\" }" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('sesión iniciada', () => { pm.response.to.have.status(200); const d = pm.response.json(); pm.expect(d.accessToken).to.be.a('string'); pm.collectionVariables.set('adminToken', d.accessToken); });"] } }]
+    },
+    {
+      "name": "Quién soy",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/me" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('200 con correo', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().email).to.be.a('string'); });"] } }]
+    },
+    {
+      "name": "Sin token (debe dar 401)",
+      "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/admin/orders" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }]
+    },
+    {
+      "name": "Pedidos",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/orders" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('lista de pedidos con ítems', () => { pm.response.to.have.status(200); const o = pm.response.json(); pm.expect(o).to.be.an('array'); if (o.length) { pm.expect(o[0].order_items).to.be.an('array'); pm.collectionVariables.set('orderId', o[0].id); } });"] } }]
+    },
+    {
+      "name": "Cambiar estado de un pedido",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/admin/orders/{{orderId}}",
+        "body": { "mode": "raw", "raw": "{ \"status\": \"confirmed\" }" },
+        "description": "Acepta status, payment_status y route_position. Usa el primer pedido de la lista."
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('estado actualizado', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('confirmed'); });"] } }]
+    },
+    {
+      "name": "Estado inválido (debe dar 400)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/admin/orders/{{orderId}}",
+        "body": { "mode": "raw", "raw": "{ \"status\": \"volando\" }" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('400', () => pm.response.to.have.status(400));"] } }]
+    },
+    {
+      "name": "Productos (todos)",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/products" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('productos', () => { pm.response.to.have.status(200); const p = pm.response.json(); pm.expect(p).to.be.an('array').that.is.not.empty; pm.collectionVariables.set('productId', p[0].id); });"] } }]
+    },
+    {
+      "name": "Cambiar precio de un producto",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/admin/products/{{productId}}",
+        "body": { "mode": "raw", "raw": "{ \"price\": 18000 }" },
+        "description": "Cambia el precio del primer producto: vuelve a ponerlo como estaba cuando termines."
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('precio actualizado', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().price).to.eql(18000); });"] } }]
+    },
+    {
+      "name": "Historial de precios",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/products/{{productId}}/price-history" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('200', () => pm.response.to.have.status(200));"] } }]
+    },
+    {
+      "name": "Ajustes",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/settings" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('ajustes', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.have.property('schedule'); });"] } }]
+    },
+    {
+      "name": "Guardar rutas por día",
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/admin/settings/routes",
+        "body": { "mode": "raw", "raw": "{\n  \"value\": [\n    { \"id\": \"r1\", \"name\": \"Valle de Aburrá\", \"hub\": \"La Estrella\", \"maxKm\": 40, \"defaultDays\": [4], \"weeks\": {}, \"blocked\": [], \"extra\": [] }\n  ]\n}" },
+        "description": "'hub' debe coincidir con el nombre de un punto de partida en tus ajustes de envío. Para quitar las rutas envía { \"value\": [] }."
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('rutas guardadas', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().value).to.be.an('array'); });"] } }]
+    }
+  ]
+}
