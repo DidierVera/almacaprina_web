@@ -1,0 +1,14 @@
+{
+  "name": "almacaprina-server",
+  "private": true,
+  "type": "module",
+  "description": "Own backend for Alma Caprina (PostgreSQL + Node), replacing Supabase.",
+  "scripts": {
+    "db:setup": "node --env-file=.env db/setup.mjs",
+    "db:import": "node --env-file=.env db/import-backup.mjs",
+    "db:smoke": "node --env-file=.env db/smoke-test.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

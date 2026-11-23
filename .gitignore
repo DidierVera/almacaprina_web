@@ -1,7 +1,11 @@
 # Secrets: never commit keys or tokens (the repository is public)
 .env
 .env.*
+!.env.example
 *.pem
+
+# Local backups hold customer data: never commit them
+backups/
 
 # OS / editor
 .DS_Store
