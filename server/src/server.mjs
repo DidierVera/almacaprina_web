@@ -1,11 +1,15 @@
 // Alma Caprina API. Run:  cd server; npm start   (or npm run dev to restart on every change)
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import { applyCors, HttpError, send } from './http.mjs';
 import { adminRoutes } from './routes-admin.mjs';
 import { authRoutes } from './routes-auth.mjs';
+import { fileRoutes } from './routes-files.mjs';
 import { publicRoutes } from './routes-public.mjs';
 
-const ROUTES = [...publicRoutes, ...authRoutes, ...adminRoutes].map(([method, pattern, handler]) => ({
+const ROUTES = [...publicRoutes, ...authRoutes, ...adminRoutes, ...fileRoutes].map(([method, pattern, handler]) => ({
   method,
   handler,
   regex: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`),
@@ -23,8 +27,14 @@ const server = createServer(async (req, res) => {
       if (!match) continue;
       known = true;
       if (route.method !== req.method) continue;
-      const { status, body } = await route.handler({ req, url, params: { ...match.groups } });
-      send(res, status, body);
+      const { status, body, file } = await route.handler({ req, url, params: { ...match.groups } });
+      if (file) {
+        const size = (await stat(file.path)).size;
+        res.writeHead(status, { ...file.headers, 'Content-Length': size });
+        await pipeline(createReadStream(file.path), res);
+      } else {
+        send(res, status, body);
+      }
       return;
     }
     throw new HttpError(known ? 405 : 404, known ? 'METHOD_NOT_ALLOWED' : 'NOT_FOUND');

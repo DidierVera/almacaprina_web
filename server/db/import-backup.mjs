@@ -2,10 +2,11 @@
 //   npm run db:import                         (newest folder in ../backups)
 //   npm run db:import -- ../backups/2026-11-22
 // It REPLACES the products, settings and orders of the local database with the backup's (the schema's sample data included).
-import { readdir, readFile } from 'node:fs/promises';
+import { cp, readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { FILES_DIR, PUBLIC_URL } from '../src/files.mjs';
 
 const url = process.env.DATABASE_URL;
 if (!url) { console.error('Missing DATABASE_URL (server/.env).'); process.exit(1); }
@@ -54,7 +55,20 @@ try {
   await db.query("select setval('public.order_seq', greatest((select coalesce(max(seq), 0) from public.orders), 1), (select count(*) > 0 from public.orders))");
   await db.query("select setval(pg_get_serial_sequence('public.price_history', 'id'), greatest((select coalesce(max(id), 0) from public.price_history), 1), (select count(*) > 0 from public.price_history))");
   await db.query("select setval(pg_get_serial_sequence('public.order_items', 'id'), greatest((select coalesce(max(id), 0) from public.order_items), 1), (select count(*) > 0 from public.order_items))");
+  // Product photos that lived in Supabase Storage now live on this server: point the products to the new address.
+  const fixed = await db.query(
+    `update public.products set image_url = $1 || regexp_replace(image_url, '^.*/storage/v1/object/public/products/', '')
+      where image_url like '%/storage/v1/object/public/products/%'`,
+    [`${PUBLIC_URL}/files/products/`]);
+  if (fixed.rowCount) console.log(`products: ${fixed.rowCount} image addresses now point to ${PUBLIC_URL}/files/products/`);
   await db.query('commit');
+
+  // Photos and proofs downloaded by scripts/backup.mjs go to the server's files folder
+  const source = join(dirname(folder), 'files');
+  if (await stat(source).then((s) => s.isDirectory(), () => false)) {
+    await cp(source, FILES_DIR, { recursive: true, force: false, errorOnExist: false });
+    console.log(`Files copied to ${FILES_DIR}`);
+  }
   console.log('Done.');
 } catch (err) {
   await db.query('rollback').catch(() => {});

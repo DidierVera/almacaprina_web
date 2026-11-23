@@ -13,3 +13,6 @@ Thumbs.db
 node_modules/
 .vscode/*
 !.vscode/extensions.json
+
+# Uploaded files (payment proofs: customer data)
+server/storage/

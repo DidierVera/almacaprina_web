@@ -10,12 +10,14 @@
     "db:import": "node --env-file=.env db/import-backup.mjs",
     "admin:create": "node --env-file=.env db/create-admin.mjs",
     "test:admin": "node --env-file=.env test/admin-e2e.mjs",
+    "test:files": "node --env-file=.env test/files-telegram-e2e.mjs",
     "db:smoke": "node --env-file=.env db/smoke-test.mjs"
   },
   "dependencies": {
     "pg": "^8.13.0"
   }
 }
+
 
 
 

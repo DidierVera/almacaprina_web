@@ -7,6 +7,7 @@
 //   GET  /api/orders/:token/status   tracking by the unguessable token
 import { query } from './db.mjs';
 import { clientIp, HttpError, rateLimiter, readJson } from './http.mjs';
+import { notifyNewOrder } from './telegram.mjs';
 
 const PRODUCT_COLUMNS = `id, name, detail, price, category, image_url as image, featured, sort, variant_group, variant_label,
                          description, nutrition, long_description, ideal_for, storage`;
@@ -40,6 +41,7 @@ export const publicRoutes = [
     const payload = await readJson(req);
     // create_order raises English error codes (EMPTY_ORDER, OUT_OF_COVERAGE, INVALID_DELIVERY_DATE...): they reach the front end as is.
     const { rows } = await query('select public.create_order($1::jsonb) as result', [JSON.stringify(payload)]);
+    notifyNewOrder(rows[0].result.number); // in the background: a Telegram failure never fails the order
     return { status: 201, body: rows[0].result };
   }],
 

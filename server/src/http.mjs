@@ -48,6 +48,20 @@ export async function readJson(req) {
   }
 }
 
+/** The raw bytes of the request body (file uploads), up to `maxBytes`. */
+export async function readBinary(req, maxBytes) {
+  if (Number(req.headers['content-length'] ?? 0) > maxBytes) throw new HttpError(413, 'FILE_TOO_LARGE');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) throw new HttpError(413, 'FILE_TOO_LARGE');
+    chunks.push(chunk);
+  }
+  if (!size) throw new HttpError(400, 'EMPTY_FILE');
+  return Buffer.concat(chunks);
+}
+
 /** The caller's address. Behind a reverse proxy (nginx) set TRUST_PROXY=1 to read X-Forwarded-For. */
 export function clientIp(req) {
   if (process.env.TRUST_PROXY === '1') {

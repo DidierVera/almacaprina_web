@@ -18,7 +18,8 @@ const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({
-    url: `${SUPABASE_URL}/functions/v1/telegram-webhook`,
+    // With the own backend: $env:TELEGRAM_WEBHOOK_URL='https://api.yourdomain.com/api/telegram/webhook'
+    url: process.env.TELEGRAM_WEBHOOK_URL || `${SUPABASE_URL}/functions/v1/telegram-webhook`,
     secret_token: secret,
     allowed_updates: ['callback_query'],
     drop_pending_updates: true,

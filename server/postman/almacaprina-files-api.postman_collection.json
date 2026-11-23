@@ -1,0 +1,45 @@
+{
+  "info": {
+    "name": "Alma Caprina · Archivos (etapa 4)",
+    "description": "Subida de comprobantes y fotos. En cada petición, en Body elige 'binary' y selecciona una imagen (JPG, PNG, WEBP; el comprobante también acepta PDF y HEIC). Para las del panel, ejecuta antes 'Iniciar sesión' de la colección del panel y copia su token en la variable adminToken de esta.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }] },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "adminToken", "value": "" },
+    { "key": "proofPath", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Subir comprobante (público)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/api/proofs?name=mi-comprobante", "host": ["{{baseUrl}}"], "path": ["api", "proofs"], "query": [{ "key": "name", "value": "mi-comprobante" }] },
+        "body": { "mode": "file", "file": {} },
+        "description": "Máximo 5 MB. El servidor revisa el contenido real del archivo, no solo el nombre. Devuelve la ruta que va en payment.proofPath al crear el pedido."
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('comprobante guardado', () => { pm.response.to.have.status(201); const d = pm.response.json(); pm.expect(d.path).to.match(/^[0-9a-f-]{36}\\//); pm.collectionVariables.set('proofPath', d.path); });"] } }]
+    },
+    {
+      "name": "Enlace firmado del comprobante (panel)",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/api/admin/proofs/sign?path={{proofPath}}", "host": ["{{baseUrl}}"], "path": ["api", "admin", "proofs", "sign"], "query": [{ "key": "path", "value": "{{proofPath}}" }] },
+        "description": "Devuelve una URL que funciona 10 minutos. Pégala en el navegador para ver el comprobante."
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('url firmada', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().url).to.include('sig='); });"] } }]
+    },
+    {
+      "name": "Subir foto de producto (panel)",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/admin/product-images",
+        "body": { "mode": "file", "file": {} },
+        "description": "Máximo 2 MB, JPG, PNG o WEBP. Devuelve la URL pública que va en image_url del producto."
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('foto guardada', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().url).to.include('/files/products/'); });"] } }]
+    }
+  ]
+}
