@@ -1,0 +1,67 @@
+{
+  "info": {
+    "name": "Alma Caprina · API pública (etapa 2)",
+    "description": "Importa este archivo en Postman. Arranca antes el servidor: cd server; npm start. La variable baseUrl apunta a tu computador.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "orderToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Salud del servidor",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/health" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('200 y ok', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().ok).to.eql(true); });"] } }]
+    },
+    {
+      "name": "Productos activos",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/products" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('lista de productos', () => { pm.response.to.have.status(200); const p = pm.response.json(); pm.expect(p).to.be.an('array').that.is.not.empty; pm.expect(p[0]).to.have.all.keys('id','name','detail','price','category','image','featured','sort','variant_group','variant_label','description','nutrition','long_description','ideal_for','storage'); });"] } }]
+    },
+    {
+      "name": "Configuración pública",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/config" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('trae horario y envío', () => { pm.response.to.have.status(200); const c = pm.response.json(); pm.expect(c).to.have.property('schedule'); pm.expect(c).to.have.property('shipping'); });"] } }]
+    },
+    {
+      "name": "Más pedidos",
+      "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/top-products?limit=4", "host": ["{{baseUrl}}"], "path": ["api", "top-products"], "query": [{ "key": "limit", "value": "4" }] } },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('200', () => pm.response.to.have.status(200));"] } }]
+    },
+    {
+      "name": "Crear pedido (contraentrega)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer\": { \"name\": \"Cliente de prueba\", \"phone\": \"3001234567\", \"email\": \"\", \"address\": \"Calle 1 # 2-3\", \"neighborhood\": \"Centro\", \"city\": \"Caldas\", \"notes\": \"Pedido de prueba desde Postman\" },\n  \"items\": [ { \"id\": \"fresh-cheese\", \"qty\": 1 } ],\n  \"delivery\": { \"lat\": 6.095, \"lng\": -75.63 },\n  \"payment\": { \"method\": \"cash_on_delivery\" },\n  \"consent\": { \"accepted\": true, \"version\": \"2026-11-14\" }\n}"
+        },
+        "description": "Cambia el id del producto por uno que exista (GET Productos) y las coordenadas por un punto dentro de tu zona. Si omites delivery.date, el servidor usa la primera fecha de la ruta. Si pagas con transferencia hace falta el comprobante (etapa 4)."
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('pedido creado', () => { pm.response.to.have.status(201); const o = pm.response.json(); pm.expect(o).to.have.property('number'); pm.expect(o).to.have.property('token'); pm.collectionVariables.set('orderToken', o.token); });"] } }]
+    },
+    {
+      "name": "Crear pedido vacío (debe fallar)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/orders",
+        "body": { "mode": "raw", "raw": "{ \"customer\": {} }" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('400 con código en inglés', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().error).to.eql('INVALID_NAME'); });"] } }]
+    },
+    {
+      "name": "Seguimiento del último pedido",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/orders/{{orderToken}}/status" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('estado del pedido', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.have.property('status'); });"] } }]
+    },
+    {
+      "name": "Seguimiento con token inválido (404)",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/orders/no-es-un-token/status" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('404', () => pm.response.to.have.status(404));"] } }]
+    }
+  ]
+}
