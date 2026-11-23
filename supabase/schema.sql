@@ -214,13 +214,14 @@ create policy "order_items: admin read" on public.order_items for select to auth
 -- ---------------------------------------------------------------------
 -- 5. Delivery calendar (server-side logic). Mirrors js/delivery.js.
 -- ---------------------------------------------------------------------
-create or replace function public.next_delivery_date(p_now timestamptz default now())
+-- First delivery date STRICTLY after the order day for a schedule-shaped json
+-- ({defaultDays, weeks, blocked, extra, cutoffHour}): the general schedule or one route.
+create or replace function public.first_delivery_date(sch jsonb, p_now timestamptz default now())
 returns date
 language plpgsql stable
 set search_path = public
 as $$
 declare
-  sch      jsonb := (select value from public.settings where key = 'schedule');
   local_ts timestamp := p_now at time zone 'America/Bogota';
   start_d  date := (p_now at time zone 'America/Bogota')::date;
   cutoff   integer := nullif(sch->>'cutoffHour', '')::integer;
@@ -246,6 +247,16 @@ begin
 end;
 $$;
 
+create or replace function public.next_delivery_date(p_now timestamptz default now())
+returns date
+language plpgsql stable
+set search_path = public
+as $$
+begin
+  return public.first_delivery_date((select value from public.settings where key = 'schedule'), p_now);
+end;
+$$;
+
 -- Is `d` a delivery day under the schedule `sch`? (blocked dates, extra dates, weekdays per week)
 create or replace function public.is_delivery_day(d date, sch jsonb)
 returns boolean
@@ -264,20 +275,30 @@ end;
 $$;
 
 -- The customer may pick any delivery date from the first possible one up to `chooseWeeks` weeks from today (default 3).
-create or replace function public.is_valid_delivery_date(p_date date, p_now timestamptz default now())
+-- `sch` is the general schedule or a route (with cutoffHour and chooseWeeks copied in).
+create or replace function public.is_valid_delivery_date_in(sch jsonb, p_date date, p_now timestamptz default now())
 returns boolean
 language plpgsql stable
 set search_path = public
 as $$
 declare
-  sch     jsonb := (select value from public.settings where key = 'schedule');
-  first_d date  := public.next_delivery_date(p_now);
-  today   date  := (p_now at time zone 'America/Bogota')::date;
+  first_d date := public.first_delivery_date(sch, p_now);
+  today   date := (p_now at time zone 'America/Bogota')::date;
   weeks   integer;
 begin
   if sch is null or first_d is null or p_date is null then return false; end if;
   weeks := least(greatest(coalesce(nullif(sch->>'chooseWeeks', '')::integer, 3), 1), 6);
   return p_date >= first_d and p_date <= today + weeks * 7 and public.is_delivery_day(p_date, sch);
+end;
+$$;
+
+create or replace function public.is_valid_delivery_date(p_date date, p_now timestamptz default now())
+returns boolean
+language plpgsql stable
+set search_path = public
+as $$
+begin
+  return public.is_valid_delivery_date_in((select value from public.settings where key = 'schedule'), p_date, p_now);
 end;
 $$;
 
@@ -324,6 +345,11 @@ declare
   v_km    numeric;
   v_fee   integer;
   v_date  date;
+  v_routes jsonb := (select value from public.settings where key = 'routes');
+  v_sch    jsonb := (select value from public.settings where key = 'schedule');
+  v_route  jsonb;
+  v_rsch   jsonb;
+  v_maxkm  numeric;
 
   v_order public.orders;
   it      jsonb;
@@ -370,22 +396,48 @@ begin
   if v_lat is null or v_lng is null or abs(v_lat) > 90 or abs(v_lng) > 180 then
     raise exception 'LOCATION_REQUIRED';
   end if;
-  -- The starting point is the hub closest in a straight line (settings.shipping.hubs, or the single `origin`).
-  select s.hub into v_hub
-    from (
-      select e.hub,
-             6371 * 2 * asin(sqrt(
-               power(sin(radians(v_lat - (e.hub->>'lat')::double precision) / 2), 2)
-               + cos(radians((e.hub->>'lat')::double precision)) * cos(radians(v_lat))
-                 * power(sin(radians(v_lng - (e.hub->>'lng')::double precision) / 2), 2)
-             )) as dist
-        from jsonb_array_elements(
-               case when jsonb_typeof(ship->'hubs') = 'array' and jsonb_array_length(ship->'hubs') > 0
-                    then ship->'hubs' else jsonb_build_array(ship->'origin') end
-             ) as e(hub)
-    ) s
-   order by s.dist
-   limit 1;
+  v_maxkm := (ship->>'maxKm')::numeric;
+  if jsonb_typeof(v_routes) = 'array' and jsonb_array_length(v_routes) > 0 then
+    -- Routes per day: the route is the one whose starting point is closest among those that reach the customer.
+    -- Its starting point is the hub named in the route (settings.shipping.hubs); its own days and coverage apply.
+    select s.route, s.hub into v_route, v_hub
+      from (
+        select r.route, h.hub,
+               6371 * 2 * asin(sqrt(
+                 power(sin(radians(v_lat - (h.hub->>'lat')::double precision) / 2), 2)
+                 + cos(radians((h.hub->>'lat')::double precision)) * cos(radians(v_lat))
+                   * power(sin(radians(v_lng - (h.hub->>'lng')::double precision) / 2), 2)
+               )) as dist
+          from jsonb_array_elements(v_routes) as r(route)
+          join lateral (
+            select x as hub from jsonb_array_elements(coalesce(ship->'hubs', '[]'::jsonb)) x
+             where x->>'label' = r.route->>'hub' limit 1
+          ) h on true
+      ) s
+     where s.dist <= coalesce(nullif(s.route->>'maxKm', '')::numeric, v_maxkm)
+     order by s.dist
+     limit 1;
+    if v_route is null then raise exception 'OUT_OF_COVERAGE'; end if;
+    v_maxkm := coalesce(nullif(v_route->>'maxKm', '')::numeric, v_maxkm);
+    v_rsch := v_route || jsonb_build_object('cutoffHour', v_sch->'cutoffHour', 'chooseWeeks', v_sch->'chooseWeeks');
+  else
+    -- The starting point is the hub closest in a straight line (settings.shipping.hubs, or the single `origin`).
+    select s.hub into v_hub
+      from (
+        select e.hub,
+               6371 * 2 * asin(sqrt(
+                 power(sin(radians(v_lat - (e.hub->>'lat')::double precision) / 2), 2)
+                 + cos(radians((e.hub->>'lat')::double precision)) * cos(radians(v_lat))
+                   * power(sin(radians(v_lng - (e.hub->>'lng')::double precision) / 2), 2)
+               )) as dist
+          from jsonb_array_elements(
+                 case when jsonb_typeof(ship->'hubs') = 'array' and jsonb_array_length(ship->'hubs') > 0
+                      then ship->'hubs' else jsonb_build_array(ship->'origin') end
+               ) as e(hub)
+      ) s
+     order by s.dist
+     limit 1;
+  end if;
   o_lat := (v_hub->>'lat')::double precision;
   o_lng := (v_hub->>'lng')::double precision;
   v_hub_label := left(coalesce(v_hub->>'label', ''), 80);
@@ -396,7 +448,7 @@ begin
            )))::numeric;
   v_km := round(least(greatest(coalesce((dlv->>'km')::numeric, v_hav * 1.35), v_hav), v_hav * 2), 1);
 
-  if v_km > (ship->>'maxKm')::numeric then
+  if v_km > v_maxkm then
     raise exception 'OUT_OF_COVERAGE';
   end if;
 
@@ -412,11 +464,12 @@ begin
   v_fee := v_fee + v_surcharge;
 
   -- The customer picks the delivery date (validated here); without one, the first possible date is used.
+  -- With routes, the date must be a delivery day of the customer's route.
   if coalesce(dlv->>'date', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
     v_date := (dlv->>'date')::date;
-    if not public.is_valid_delivery_date(v_date) then raise exception 'INVALID_DELIVERY_DATE'; end if;
+    if not public.is_valid_delivery_date_in(coalesce(v_rsch, v_sch), v_date) then raise exception 'INVALID_DELIVERY_DATE'; end if;
   else
-    v_date := public.next_delivery_date();
+    v_date := public.first_delivery_date(coalesce(v_rsch, v_sch));
   end if;
   if v_date is null then raise exception 'NO_DELIVERY_DATE'; end if;
 

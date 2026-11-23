@@ -50,3 +50,8 @@ export function chooseableDeliveryDates(schedule, now = new Date()) {
   for (let d = first; d <= end; d = addDays(d, 1)) if (isDeliveryDate(d, schedule)) dates.push(d);
   return dates;
 }
+
+/** A route as a schedule: its own days plus the general cutoff hour and choose-weeks. */
+export function routeSchedule(route, schedule) {
+  return { ...route, cutoffHour: schedule.cutoffHour ?? null, chooseWeeks: schedule.chooseWeeks };
+}

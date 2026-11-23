@@ -48,9 +48,33 @@ export function nearestHub(point, shipping) {
   return hubsOf(shipping).reduce((best, hub) => (haversineKm(hub, point) < haversineKm(best, point) ? hub : best));
 }
 
-/** Fee for `km` from `hub` (tier fee plus the hub's surcharge). `covered: false` when beyond the coverage limit. */
+/**
+ * Routes per day (settings.routes): each has its own starting point (a hub of settings.shipping, by label),
+ * its own delivery days and its own coverage in km. Returns them with the hub resolved
+ * (`hub.maxKm` = the route's coverage); routes pointing to a hub that no longer exists are skipped.
+ * An empty list means the shop still works with the general calendar.
+ */
+export function routesOf(config) {
+  const hubs = hubsOf(config.shipping);
+  return (Array.isArray(config.routes) ? config.routes : []).flatMap((route) => {
+    const hub = hubs.find((x) => x.label === route.hub);
+    if (!hub) return [];
+    return [{ ...route, hub: { ...hub, maxKm: Number(route.maxKm) > 0 ? Number(route.maxKm) : config.shipping.maxKm } }];
+  });
+}
+
+/** The route that serves `point`: the closest starting point among those whose coverage reaches it. The server picks the same way. */
+export function routeFor(point, config) {
+  const reaching = routesOf(config)
+    .map((route) => ({ route, dist: haversineKm(route.hub, point) }))
+    .filter((x) => x.dist <= x.route.hub.maxKm)
+    .sort((a, b) => a.dist - b.dist);
+  return reaching[0]?.route ?? null;
+}
+
+/** Fee for `km` from `hub` (tier fee plus the hub's surcharge). `covered: false` when beyond the coverage limit (the route's, if the hub carries one). */
 export function feeForKm(km, shipping, hub = null) {
-  if (km > shipping.maxKm) return { covered: false, fee: null };
+  if (km > (hub?.maxKm ?? shipping.maxKm)) return { covered: false, fee: null };
   const tier = shipping.tiers.find((t) => km <= t.upToKm) ?? shipping.tiers.at(-1);
   return { covered: true, fee: tier.fee + (hub?.surcharge ?? 0) };
 }

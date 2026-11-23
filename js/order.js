@@ -1,12 +1,12 @@
 import { cart } from './cart.js';
 import { CATEGORIES } from './data/defaults.js';
-import { chooseableDeliveryDates } from './delivery.js';
+import { chooseableDeliveryDates, routeSchedule } from './delivery.js';
 import { bogotaNow, formatKm, formatLong, formatShort, mondayOf, money } from './format.js';
 import { errorMessage } from './messages.js';
 import { loadLeaflet, OSM_TILES } from './leaflet-loader.js';
 import { findPlaces, normalizeStreet, reversePlace } from './geocode.js';
 import { POLICY_VERSION } from './legal.js';
-import { feeForKm, hubsOf, nearestHub, roadKm } from './shipping.js';
+import { feeForKm, hubsOf, nearestHub, roadKm, routeFor, routesOf } from './shipping.js';
 import { createOrder, getConfig, getProducts } from './store.js';
 import { groupProducts } from './catalog.js';
 import { bindSteppers, productCard, productGroupCard } from './ui/product-card.js';
@@ -44,7 +44,9 @@ const state = {
   order: null,
   geoRequestId: 0,
   deliveryDate: null, // the date the customer picked (ISO)
+  route: null,      // the route serving the pin (only when the shop has routes per day)
 };
+const hasRoutes = () => routesOf(config).length > 0;
 
 const form = $('detailsForm');
 
@@ -90,7 +92,7 @@ function go(step) { location.hash = step; }
 function resolveStep(requested) {
   let step = STEPS.includes(requested) ? requested : 'products';
   if ((step === 'details' || step === 'payment') && cart.units() === 0) step = 'products';
-  if (step === 'payment' && !(form.checkValidity() && state.shipping?.covered)) step = 'details';
+  if (step === 'payment' && !(form.checkValidity() && state.shipping?.covered && (!hasRoutes() || state.deliveryDate))) step = 'details';
   if (step === 'confirmation' && !state.order) step = 'products';
   return step;
 }
@@ -175,8 +177,21 @@ const WEEK_TITLES = ['Esta semana', 'La próxima semana', 'En dos semanas', 'En 
 
 /** The customer picks the delivery day among the next delivery dates (the first one is preselected). */
 function renderDelivery() {
-  const dates = chooseableDeliveryDates(config.schedule);
   const box = $('deliveryOptions');
+  let schedule = config.schedule;
+  if (hasRoutes()) {
+    // With routes per day the days depend on where the customer is: wait for the pin.
+    schedule = state.route ? routeSchedule(state.route, config.schedule) : null;
+    if (!schedule) {
+      box.replaceChildren();
+      state.deliveryDate = null;
+      $('deliveryNote').textContent = state.location
+        ? 'Tu ubicación queda fuera de nuestras rutas de entrega.'
+        : 'Marca tu ubicación en el mapa y te mostramos los días en que llegamos a tu zona.';
+      return;
+    }
+  }
+  const dates = chooseableDeliveryDates(schedule);
   if (!dates.length) {
     box.replaceChildren();
     state.deliveryDate = null;
@@ -263,6 +278,8 @@ function placeMarker(lat, lng) {
 async function setLocation(lat, lng, { pan = false, reverse = true } = {}) {
   state.location = { lat, lng };
   state.shipping = null;
+  state.route = hasRoutes() ? routeFor(state.location, config) : null;
+  renderDelivery();
   renderLocationCard();
   placeMarker(lat, lng);
   if (pan && map) map.setView([lat, lng], 15);
@@ -270,7 +287,14 @@ async function setLocation(lat, lng, { pan = false, reverse = true } = {}) {
   setGeoStatus('Calculando domicilio…');
 
   const { roadFactor, maxKm } = config.shipping;
-  const hub = nearestHub(state.location, config.shipping); // the customer never picks a starting point
+  // The customer never picks a starting point: it is the route's (when there are routes) or the nearest one.
+  if (hasRoutes() && !state.route) {
+    state.shipping = { km: 0, estimated: false, hub: '', covered: false, fee: null };
+    setGeoStatus('Tu ubicación queda fuera de nuestras rutas de entrega. Escríbenos y vemos cómo ayudarte.', { error: true });
+    renderLocationCard();
+    return;
+  }
+  const hub = state.route ? state.route.hub : nearestHub(state.location, config.shipping);
   const { km, estimated } = await roadKm(hub, state.location, { roadFactor });
   if (requestId !== state.geoRequestId) return; // the customer moved the pin while we were calculating
 
@@ -279,7 +303,7 @@ async function setLocation(lat, lng, { pan = false, reverse = true } = {}) {
   if (result.covered) {
     setGeoStatus(`Domicilio: ${money(result.fee)} · ${estimated ? '≈ ' : ''}${formatKm(km)} km desde ${hub.label}`);
   } else {
-    setGeoStatus(`Tu ubicación queda a ${estimated ? '≈ ' : ''}${formatKm(km)} km, fuera de nuestra zona de entrega (máximo ${maxKm} km). Escríbenos y vemos cómo ayudarte.`, { error: true });
+    setGeoStatus(`Tu ubicación queda a ${estimated ? '≈ ' : ''}${formatKm(km)} km, fuera de nuestra zona de entrega (máximo ${hub.maxKm ?? maxKm} km). Escríbenos y vemos cómo ayudarte.`, { error: true });
   }
   renderLocationCard();
   saveCustomer();
@@ -356,7 +380,7 @@ function renderLocationCard() {
     button.textContent = 'Cambiar ubicación'; button.className = 'btn btn--secondary';
   } else {
     card.classList.add('location-card--bad');
-    $('locationText').textContent = `Esta ubicación queda fuera de nuestra zona de entrega (máximo ${config.shipping.maxKm} km). Cámbiala o escríbenos y vemos cómo ayudarte.`;
+    $('locationText').textContent = `Esta ubicación queda fuera de nuestra zona de entrega (máximo ${state.route?.hub.maxKm ?? config.shipping.maxKm} km). Cámbiala o escríbenos y vemos cómo ayudarte.`;
     button.textContent = 'Cambiar ubicación'; button.className = 'btn btn--secondary';
   }
   $('mapConfirm').disabled = !s?.covered;
