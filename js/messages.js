@@ -16,6 +16,7 @@ const ERROR_MESSAGES = {
   OUT_OF_COVERAGE: 'Tu dirección queda fuera de la zona de entrega.',
   INVALID_DELIVERY_DATE: 'Esa fecha de entrega ya no está disponible. Elige otra.',
   NO_DELIVERY_DATE: 'No hay fechas de entrega disponibles por ahora.',
+  TOO_MANY_REQUESTS: 'Demasiados intentos seguidos. Espera unos minutos o escríbenos por WhatsApp.',
   TOO_MANY_ORDERS: 'Demasiados pedidos seguidos. Escríbenos por WhatsApp.',
   UPLOAD_FAILED: 'No pudimos subir el comprobante. Revisa que sea una imagen o PDF de máximo 5 MB.',
   UNKNOWN: 'No pudimos enviar tu pedido. Inténtalo de nuevo.',

@@ -1,9 +1,12 @@
-// Admin authentication against Supabase Auth (email + password) using plain fetch.
-// The session lives in localStorage; the access token is refreshed automatically before it expires.
+// Admin authentication (email + password) against the own backend or Supabase Auth (see ../backend-config.js).
+// The session lives in localStorage. Supabase tokens are refreshed automatically; the own backend's last
+// 12 hours, after which the panel asks to sign in again.
+import { api, setApiTokenProvider } from '../api-client.js';
+import { OWN_API } from '../backend-config.js';
 import { SUPABASE_KEY, SUPABASE_URL } from '../supabase-config.js';
 import { select, setTokenProvider } from '../supabase.js';
 
-const STORAGE_KEY = 'ac:admin-session';
+const STORAGE_KEY = OWN_API ? 'ac:admin-session:api' : 'ac:admin-session';
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 function load() {
@@ -37,6 +40,11 @@ const toSession = (d) => ({
 });
 
 export async function signIn(email, password) {
+  if (OWN_API) {
+    const d = await api('/api/auth/login', { method: 'POST', json: { email, password } });
+    save({ accessToken: d.accessToken, expiresAt: nowSeconds() + d.expiresIn, email: d.email });
+    return;
+  }
   save(toSession(await authRequest('token?grant_type=password', { email, password })));
 }
 
@@ -52,6 +60,10 @@ function refresh() {
 /** Current access token, refreshed if it expires within a minute. Null when signed out. */
 export async function accessToken() {
   if (!session) return null;
+  if (OWN_API) {
+    if (session.expiresAt <= nowSeconds()) { save(null); throw new Error('SESSION_EXPIRED'); }
+    return session.accessToken;
+  }
   if (session.expiresAt - nowSeconds() < 60) await refresh();
   return session.accessToken;
 }
@@ -61,7 +73,7 @@ export const currentEmail = () => session?.email ?? null;
 
 export async function signOut() {
   try {
-    if (session) {
+    if (session && !OWN_API) {
       await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
         method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${session.accessToken}` },
       });
@@ -70,9 +82,12 @@ export async function signOut() {
   save(null);
 }
 
-/** True when the signed-in user has a row in public.admins (RLS only lets users see their own row). */
+/** True when the signed-in user may use the panel. */
 export async function checkAdmin() {
+  if (OWN_API) return Boolean((await api('/api/auth/me', { auth: true })).email); // only admins have accounts there
+  // Supabase: a row in public.admins (RLS only lets users see their own row).
   return (await select('admins', 'select=user_id')).length > 0;
 }
 
 setTokenProvider(accessToken);
+setApiTokenProvider(accessToken);

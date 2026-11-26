@@ -1,6 +1,8 @@
-// Data layer backed by Supabase. Every function is async and returns plain objects,
+// Data layer (own backend or Supabase, see backend-config.js). Every function is async and returns plain objects,
 // so the pages never know where the data comes from.
 // Errors are English codes (see messages.js for the customer-facing text).
+import { api } from './api-client.js';
+import { OWN_API } from './backend-config.js';
 import { DEFAULT_CONFIG } from './data/defaults.js';
 import { rpc, select, uploadFile } from './supabase.js';
 
@@ -16,6 +18,7 @@ function memoize(load) {
 const PRODUCT_COLUMNS = 'id,name,detail,price,category,image_url,featured,sort,variant_group,variant_label';
 
 export const getProducts = memoize(async () => {
+  if (OWN_API) return api('/api/products');
   // The text columns are newer: if the database was not upgraded yet, the store still works with fewer columns.
   const query = (columns) => select('products', `select=${columns}&active=eq.true&order=sort.asc`);
   const TEXT = 'description,nutrition,long_description,ideal_for,storage';
@@ -26,15 +29,18 @@ export const getProducts = memoize(async () => {
 });
 
 export const getConfig = memoize(async () => {
-  const rows = await select('settings', 'select=key,value');
-  return { ...DEFAULT_CONFIG, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) };
+  const settings = OWN_API
+    ? await api('/api/config')
+    : Object.fromEntries((await select('settings', 'select=key,value')).map((r) => [r.key, r.value]));
+  return { ...DEFAULT_CONFIG, ...settings };
 });
 
 /** "Most ordered": units sold in the last 90 days; falls back to featured products when there is no history. */
 export async function getTopProducts(limit = 4) {
   const [products, ranking] = await Promise.all([
     getProducts(),
-    rpc('top_products', { p_limit: limit }).catch(() => []), // ranking is optional: never block the page
+    (OWN_API ? api(`/api/top-products?limit=${limit}`) : rpc('top_products', { p_limit: limit }))
+      .catch(() => []), // ranking is optional: never block the page
   ]);
   const unitsById = new Map(ranking.map((r) => [r.product_id, r.units]));
   const ranked = products
@@ -54,24 +60,30 @@ export async function createOrder(input) {
 
   let proofPath = null;
   if (method === 'transfer' && proof) {
-    const safeName = proof.name.replace(/[^A-Za-z0-9._-]/g, '_').slice(-100) || 'proof';
-    proofPath = `${crypto.randomUUID()}/${safeName}`;
     try {
-      await uploadFile('proofs', proofPath, proof);
-    } catch {
-      throw new Error('UPLOAD_FAILED');
+      if (OWN_API) {
+        // The server names the file (and checks its real content).
+        ({ path: proofPath } = await api(`/api/proofs?name=${encodeURIComponent(proof.name)}`, { method: 'POST', file: proof }));
+      } else {
+        const safeName = proof.name.replace(/[^A-Za-z0-9._-]/g, '_').slice(-100) || 'proof';
+        proofPath = `${crypto.randomUUID()}/${safeName}`;
+        await uploadFile('proofs', proofPath, proof);
+      }
+    } catch (err) {
+      throw new Error(err.message === 'TOO_MANY_REQUESTS' ? err.message : 'UPLOAD_FAILED');
     }
   }
 
-  const result = await rpc('create_order', {
-    payload: {
-      customer: input.customer,
-      items: input.items,
-      delivery: input.delivery,
-      payment: { method, proofPath },
-      consent: input.consent, // { accepted, version }: the customer's authorization to process personal data
-    },
-  });
+  const payload = {
+    customer: input.customer,
+    items: input.items,
+    delivery: input.delivery,
+    payment: { method, proofPath },
+    consent: input.consent, // { accepted, version }: the customer's authorization to process personal data
+  };
+  const result = OWN_API
+    ? await api('/api/orders', { method: 'POST', json: payload })
+    : await rpc('create_order', { payload });
 
   return {
     number: result.number,
@@ -82,4 +94,15 @@ export async function createOrder(input) {
     total: result.total,
     payment: { method, status: result.paymentStatus },
   };
+}
+
+/** Public tracking by the order's private token; null when there is no such order. */
+export async function getOrderStatus(token) {
+  if (!OWN_API) return rpc('get_order_status', { p_token: token });
+  try {
+    return await api(`/api/orders/${encodeURIComponent(token)}/status`);
+  } catch (err) {
+    if (err.status === 404) return null;
+    throw err;
+  }
 }

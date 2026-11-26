@@ -16,3 +16,4 @@ node_modules/
 
 # Uploaded files (payment proofs: customer data)
 server/storage/
+server/.browser-session-stop

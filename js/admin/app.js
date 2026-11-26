@@ -17,6 +17,8 @@ let routeToken = 0;
 /* ---------------- login ---------------- */
 const LOGIN_ERRORS = {
   invalid_credentials: 'Correo o contraseña incorrectos.',
+  INVALID_CREDENTIALS: 'Correo o contraseña incorrectos.',
+  TOO_MANY_REQUESTS: 'Demasiados intentos. Espera unos minutos.',
   NOT_ADMIN: 'Ese usuario no tiene permiso de administrador.',
 };
 

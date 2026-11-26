@@ -2,8 +2,7 @@
 // The server returns only non-personal data (no address, phone or name).
 import { addDays, formatLong, money } from './format.js';
 import { initLayout } from './layout.js';
-import { rpc } from './supabase.js';
-import { getConfig } from './store.js';
+import { getConfig, getOrderStatus } from './store.js';
 
 const REFRESH_MS = 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -102,7 +101,7 @@ function render(order) {
 
 async function load(first) {
   try {
-    const order = await rpc('get_order_status', { p_token: token });
+    const order = await getOrderStatus(token);
     if (!order) { if (first) notFound('No encontramos este pedido. Revisa que el enlace esté completo.'); return; }
     render(order);
   } catch {
