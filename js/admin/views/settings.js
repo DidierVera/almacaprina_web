@@ -1,6 +1,8 @@
 // Settings: contact, shipping (starting points on a map + fee tiers) and payment methods.
 import { loadLeaflet, OSM_TILES } from '../../leaflet-loader.js';
+import { OWN_API } from '../../backend-config.js';
 import { getSettings, saveSetting } from '../api.js';
+import { telegramPanel } from '../telegram-panel.js';
 import { guarded, h, switchInput, toast } from '../ui.js';
 
 /** Editable list of rows (e.g. fee tiers, bank accounts). */
@@ -74,6 +76,8 @@ export async function mount(container) {
     h('div', { class: 'form-grid' }, field('s-addr', 'Dirección', address)),
     h('div', { class: 'panel__actions' }, save)));
   }
+
+  if (OWN_API) container.append(telegramPanel());
 
   /* ---------- shipping ---------- */
   {

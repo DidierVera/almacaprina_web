@@ -10,7 +10,13 @@ import { clientIp, HttpError, rateLimiter, readJson } from './http.mjs';
 import { notifyNewOrder } from './telegram.mjs';
 
 const PRODUCT_COLUMNS = `id, name, detail, price, category, image_url as image, featured, sort, variant_group, variant_label,
-                         description, nutrition, long_description, ideal_for, storage`;
+                         description, nutrition, long_description, ideal_for, storage,
+                         compare_at_price, offer_ends_at, offer_max_per_order, offer_deliver_by,
+                         offer_stock - public.offer_units_sold(id) as offer_remaining`;
+// Offers show only inside their time window and while units remain
+const ON_SALE = `active
+  and (offer_ends_at is null or (now() >= offer_starts_at and now() < offer_ends_at))
+  and (offer_stock is null or offer_stock > public.offer_units_sold(id))`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const orderLimit = rateLimiter(20, 60 * 60 * 1000); // 20 orders per hour per IP (create_order also limits per phone)
 
@@ -21,7 +27,7 @@ export const publicRoutes = [
   }],
 
   ['GET', '/api/products', async () => {
-    const { rows } = await query(`select ${PRODUCT_COLUMNS} from public.products where active order by sort asc, name asc`);
+    const { rows } = await query(`select ${PRODUCT_COLUMNS} from public.products where ${ON_SALE} order by sort asc, name asc`);
     return { status: 200, body: rows };
   }],
 

@@ -11,7 +11,7 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="Alma Caprina · Lácteos de cabra artesanales">
   <meta property="og:description" content="Quesos, leche y yogur de cabra hechos a mano. Haz tu pedido en línea.">
-  <meta property="og:image" content="https://almacaprina.web-pedidos.workers.dev/images/social-card.jpg">
+  <meta property="og:image" content="https://almacaprina.com/images/social-card.jpg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap">
@@ -34,6 +34,14 @@
   </header>
 
   <main>
+    <!-- Only shown while there is an offer running -->
+    <section class="section" id="offers" aria-labelledby="offers-h" hidden>
+      <div class="container">
+        <h2 id="offers-h">Ofertas por tiempo limitado</h2>
+        <ul class="product-list product-list--grid" id="offer-list"></ul>
+      </div>
+    </section>
+
     <section class="section" aria-labelledby="how-h">
       <div class="container">
         <h2 id="how-h">Así de fácil</h2>

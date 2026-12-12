@@ -27,7 +27,7 @@ const fake = createServer(async (req, res) => {
   for await (const c of req) chunks.push(c);
   const raw = Buffer.concat(chunks).toString('utf8');
   telegramCalls.push({ method: req.url.split('/').pop(), multipart: String(req.headers['content-type']).startsWith('multipart/'), raw });
-  res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+  res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"result":{"username":"test_bot"}}');
 });
 await new Promise((r) => fake.listen(TG_PORT, r));
 
@@ -109,7 +109,61 @@ try {
   check('Telegram: respuesta + mensaje editado', telegramCalls.some((c) => c.method === 'editMessageCaption' && c.raw.includes('Pago confirmado por Dueña')));
   await hook(press('reject'));
   check('no revierte un pago ya resuelto', (await db.query('select payment_status from public.orders where id = $1', [orderId])).rows[0].payment_status === 'paid');
+
+  // ---- linking another phone ----
+  const adminCall = async (method, path, body) => json(await fetch(B + path, { method, headers: { ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+  const newCode = async (name) => (await adminCall('POST', '/api/admin/telegram/links', { name })).data?.url?.split('start=')[1];
+  const start = (code, chat) => hook({ message: { text: `/start ${code}`, chat: { id: chat, type: 'private' }, from: { first_name: 'X' } } });
+  const recipients = async () => (await adminCall('GET', '/api/admin/telegram')).data.recipients;
+
+  check('vincular sin sesión → 401', (await fetch(`${B}/api/admin/telegram`)).status === 401);
+  const code = await newCode('Segundo');
+  check('crea enlace para el bot', !!code);
+  await start(code, 777);
+  check('el teléfono queda vinculado', (await recipients()).some((r) => r.name === 'Segundo'));
+  await start(code, 888);
+  check('el enlace sirve una sola vez', (await recipients()).length === 1);
+  await start('codigo-inventado-123', 888);
+  check('código inventado no vincula', (await recipients()).length === 1);
+
+  // ---- offers ----
+  const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString();
+  const offer = { name: 'Oferta E2E', detail: '1 litro', price: 5000, compare_at_price: 15000, offer_starts_at: day(-1), offer_ends_at: day(1), offer_stock: 3, offer_max_per_order: 2 };
+  const save = (patch = {}) => adminCall('PUT', '/api/admin/offers/offer-e2e', { ...offer, ...patch });
+  const buy = async (...qtys) => json(await fetch(`${B}/api/orders`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+    customer: { name: 'Prueba E2E', phone: '3000000000', address: 'Calle 1 # 2-3', neighborhood: 'Centro', city: 'Test' },
+    items: qtys.map((qty) => ({ id: 'offer-e2e', qty })), delivery: { lat: hub.lat + 0.002, lng: hub.lng + 0.002 },
+    payment: { method: 'transfer', proofPath: up.data.path }, consent: { accepted: true, version: 'test' },
+  }) }));
+  const listed = async () => (await json(await fetch(`${B}/api/products`))).data.find((p) => p.id === 'offer-e2e');
+
+  check('fin antes del inicio → 400', (await save({ offer_ends_at: day(-2) })).status === 400);
+  check('crea la oferta', (await save()).status === 200);
+  check('la oferta sale en la tienda con sus unidades', (await listed())?.offer_remaining === 3);
+  check('más del máximo → OFFER_LIMIT', (await buy(3)).data?.error === 'OFFER_LIMIT');
+  check('máximo repartido en líneas → OFFER_LIMIT', (await buy(1, 1, 1)).data?.error === 'OFFER_LIMIT');
+  const before = telegramCalls.length;
+  check('compra dentro del plazo', (await buy(2)).status === 201);
+  await new Promise((r) => setTimeout(r, 800));
+  const sentTo = (chat) => telegramCalls.slice(before).some((c) => c.method === 'sendMessage' && c.raw.includes(`"chat_id":"${chat}"`));
+  check('el pedido llega a los dos teléfonos', sentTo(42) && sentTo(777));
+  check('sin unidades suficientes → OFFER_SOLD_OUT', (await buy(2)).data?.error === 'OFFER_SOLD_OUT');
+  await save({ offer_deliver_by: day(-1).slice(0, 10) });
+  check('entrega fuera de plazo → OFFER_DELIVERY_DATE', (await buy(1)).data?.error === 'OFFER_DELIVERY_DATE');
+  await save({ offer_starts_at: day(-3), offer_ends_at: day(-2) });
+  check('oferta vencida → OFFER_ENDED', (await buy(1)).data?.error === 'OFFER_ENDED');
+  check('oferta vencida no sale en la tienda', !(await listed()));
+  await save({ offer_starts_at: day(1), offer_ends_at: day(2) });
+  check('oferta programada aún no sale', !(await listed()));
+
+  const [second] = await recipients();
+  check('quitar el teléfono', (await adminCall('DELETE', `/api/admin/telegram/recipients/${second.id}`)).status === 200);
+  await hook(press('pay', 777));
+  check('el teléfono quitado ya no puede usar los botones', telegramCalls.at(-1).raw.includes('No autorizado'));
 } finally {
+  await db.query("delete from public.orders where id in (select order_id from public.order_items where product_id = 'offer-e2e')");
+  await db.query("delete from public.products where id = 'offer-e2e'");
+  await db.query("delete from public.telegram_recipients where chat_id in ('777', '888')");
   if (orderId) await db.query('delete from public.orders where id = $1', [orderId]);
   await db.query("update public.settings set value = $1::jsonb where key = 'payments'", [JSON.stringify(settingsBefore)]);
   await db.query('delete from public.admin_users where email = $1', [email]);

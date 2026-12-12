@@ -17,7 +17,7 @@ try {
   throw err;
 }
 
-const items = groupProducts(products);
+const items = groupProducts(products.filter((p) => !p.offer_ends_at)); // offers show on the home and order pages
 const categoryOf = (item) => (item.type === 'group' ? item.category : item.product.category);
 const known = new Set(CATEGORIES.map((c) => c.id));
 const sections = [];

@@ -5,6 +5,7 @@ import { addDays, formatLong, formatShort } from './format.js';
 import { initLayout } from './layout.js';
 import { routesOf } from './shipping.js';
 import { getConfig, getProducts, getTopProducts } from './store.js';
+import { isOffer, offerCard } from './ui/offer-card.js';
 import { bindSteppers, productCard } from './ui/product-card.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,16 @@ try {
 } catch (err) {
   $('when').textContent = 'No pudimos cargar la información. Inténtalo de nuevo en un momento.';
   throw err;
+}
+
+// Offers running right now
+const offers = products.filter(isOffer);
+if (offers.length) {
+  const offerList = $('offer-list');
+  const hideWhenEmpty = () => { $('offers').hidden = !offerList.children.length; };
+  offerList.append(...offers.map((p) => offerCard(p, hideWhenEmpty)));
+  bindSteppers(offerList);
+  hideWhenEmpty();
 }
 
 // "Most ordered"

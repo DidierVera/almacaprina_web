@@ -21,7 +21,7 @@ const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
     // With the own backend: $env:TELEGRAM_WEBHOOK_URL='https://api.yourdomain.com/api/telegram/webhook'
     url: process.env.TELEGRAM_WEBHOOK_URL || `${SUPABASE_URL}/functions/v1/telegram-webhook`,
     secret_token: secret,
-    allowed_updates: ['callback_query'],
+    allowed_updates: ['callback_query', 'message'], // 'message': linking extra phones (own backend)
     drop_pending_updates: true,
   }),
 });

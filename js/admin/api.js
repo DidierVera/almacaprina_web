@@ -3,7 +3,7 @@
 import { api } from '../api-client.js';
 import { OWN_API } from '../backend-config.js';
 import { DEFAULT_CONFIG } from '../data/defaults.js';
-import { publicUrl, select, signedUrl, update, uploadFile, upsert } from '../supabase.js';
+import { publicUrl, rpc, select, signedUrl, update, uploadFile, upsert } from '../supabase.js';
 
 const admin = (path, options = {}) => api(path, { ...options, auth: true });
 const enc = encodeURIComponent;
@@ -52,6 +52,21 @@ export async function uploadProductImage(file) {
   await uploadFile('products', path, file);
   return publicUrl('products', path);
 }
+
+/* ---------- offers ---------- */
+export async function listOffers() {
+  if (OWN_API) return admin('/api/admin/offers');
+  const rows = await select('products', 'select=*&offer_ends_at=not.is.null&order=offer_ends_at.desc');
+  return Promise.all(rows.map(async (o) => ({ ...o, offer_sold: await rpc('offer_units_sold', { p_id: o.id }) })));
+}
+export const saveOffer = async (offer) => (OWN_API
+  ? admin(`/api/admin/offers/${enc(offer.id)}`, { method: 'PUT', json: offer })
+  : (await upsert('products', { ...offer, category: 'offer' }, 'id'))[0]);
+
+/* ---------- Telegram phones (own backend only) ---------- */
+export const getTelegram = () => admin('/api/admin/telegram');
+export const createTelegramLink = (name) => admin('/api/admin/telegram/links', { method: 'POST', json: { name } });
+export const removeTelegramRecipient = (id) => admin(`/api/admin/telegram/recipients/${enc(id)}`, { method: 'DELETE' });
 
 /* ---------- settings ---------- */
 export async function getSettings() {

@@ -49,4 +49,5 @@ const server = createServer(async (req, res) => {
 
 server.requestTimeout = 15_000;
 const port = Number(process.env.PORT) || 3000;
-server.listen(port, () => console.log(`API listening on http://localhost:${port}`));
+// HOST=127.0.0.1 on the server: only the web server (nginx) reaches the API
+server.listen(port, process.env.HOST || undefined, () => console.log(`API listening on http://localhost:${port}`));

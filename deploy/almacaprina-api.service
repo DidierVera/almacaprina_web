@@ -1,0 +1,22 @@
+[Unit]
+Description=Alma Caprina API
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=almacaprina
+Group=almacaprina
+WorkingDirectory=/opt/almacaprina/server
+ExecStart=/usr/bin/node --env-file=/etc/almacaprina.env src/server.mjs
+Restart=always
+RestartSec=3
+
+# The API may only write where uploaded files live
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/almacaprina
+
+[Install]
+WantedBy=multi-user.target

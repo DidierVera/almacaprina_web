@@ -1,7 +1,8 @@
 // Orders: list by delivery day, stats, and a detail panel with payment proof and status actions.
 import { addDays, bogotaNow, dayName, formatKm, formatLong, money } from '../../format.js';
 import { listOrders, proofUrl, updateOrder } from '../api.js';
-import { ADVANCE_LABEL, PAYMENT_METHOD, STATUS, STATUS_FLOW, paymentBadge } from '../labels.js';
+import { failureMessageLink, openDeliveryFailure } from '../delivery-failure.js';
+import { ADVANCE_LABEL, FAILURE_REASON, PAYMENT_METHOD, STATUS, STATUS_FLOW, paymentBadge } from '../labels.js';
 import { badge, guarded, h, mapsLink, shortDay, toast, whatsappLink } from '../ui.js';
 
 const REFRESH_MS = 60_000;
@@ -42,7 +43,9 @@ export async function mount(container) {
     .filter((d) => d >= addDays(today, -14)).sort();
   const defaultDay = () => { const days = deliveryDays(); return days.find((d) => d >= today) ?? days.at(-1) ?? 'all'; };
 
+  const failedOrders = () => state.orders.filter((o) => o.status === 'not_delivered');
   function dayOrders() {
+    if (state.day === 'failed') return failedOrders(); // waiting for a new date, however old
     return state.orders.filter((o) => state.day === 'all' || o.delivery_date === state.day);
   }
   function visibleOrders() {
@@ -56,7 +59,8 @@ export async function mount(container) {
     const rows = silent ? await listOrders().catch(() => null) : await guarded(listOrders, 'No pudimos actualizar los pedidos.');
     if (!rows) return;
     state.orders = rows;
-    if (state.day === null || (state.day !== 'all' && !deliveryDays().includes(state.day) && !dayOrders().length)) state.day = defaultDay();
+    if (state.day === null || (state.day === 'failed' && !failedOrders().length)
+      || (!['all', 'failed'].includes(state.day) && !deliveryDays().includes(state.day) && !dayOrders().length)) state.day = defaultDay();
     render();
   }
 
@@ -66,6 +70,7 @@ export async function mount(container) {
     tabsEl.replaceChildren(
       ...days.map((d) => dayChip(d, shortDay(d, dayName))),
       dayChip('all', 'Todos'),
+      ...(failedOrders().length || state.day === 'failed' ? [dayChip('failed', `Por reprogramar (${failedOrders().length})`)] : []),
     );
   }
   const dayChip = (value, label) => h('button', { class: 'day-chip', type: 'button', 'aria-pressed': String(state.day === value),
@@ -76,7 +81,7 @@ export async function mount(container) {
     const toReview = active.filter((o) => o.payment_status === 'under_review').length;
     const total = active.reduce((s, o) => s + o.total, 0);
     const cash = active.filter((o) => o.payment_method === 'cash_on_delivery' && o.status !== 'delivered');
-    const when = state.day === 'all' ? 'todos los días' : formatLong(state.day).toLowerCase();
+    const when = state.day === 'all' ? 'todos los días' : state.day === 'failed' ? 'por reprogramar' : formatLong(state.day).toLowerCase();
     const stat = (label, value, sub) => h('div', { class: 'stat' }, h('span', { class: 'stat__label' }, label), h('span', { class: 'stat__value' }, value), h('span', { class: 'stat__sub' }, sub));
     statsEl.replaceChildren(
       stat('Pedidos', String(active.length), when),
@@ -87,7 +92,7 @@ export async function mount(container) {
   }
 
   function renderTable() {
-    const showDate = state.day === 'all';
+    const showDate = state.day === 'all' || state.day === 'failed';
     const headers = [showDate && 'Entrega', 'Pedido', 'Cliente', 'Barrio', 'Total', 'Pago', 'Estado'].filter(Boolean);
     thead.replaceChildren(h('tr', {}, headers.map((t) => h('th', { scope: 'col' }, t))));
     const rows = visibleOrders();
@@ -144,6 +149,9 @@ export async function mount(container) {
           h('a', { class: 'btn btn--secondary btn--sm', href: whatsappLink(o.customer_phone), target: '_blank', rel: 'noopener' }, 'WhatsApp'),
           h('a', { class: 'btn btn--secondary btn--sm', target: '_blank', rel: 'noopener',
             href: `${whatsappLink(o.customer_phone)}?text=${encodeURIComponent(`Hola ${o.customer_name.split(' ')[0]}, te escribimos de Alma Caprina. Puedes ver el estado de tu pedido ${o.number} aquí: ${trackingUrl(o)}`)}` }, 'Enviar seguimiento'),
+          o.delivery_attempts > 0 && !['delivered', 'cancelled'].includes(o.status)
+            && h('a', { class: 'btn btn--primary btn--sm', target: '_blank', rel: 'noopener', href: failureMessageLink(o, trackingUrl(o)) },
+              o.status === 'not_delivered' ? 'Avisar que no se entregó' : 'Avisar nueva fecha'),
           h('a', { class: 'btn btn--secondary btn--sm', href: mapsLink(o.lat, o.lng), target: '_blank', rel: 'noopener' }, 'Ver en mapa'))),
 
       section('Productos', h('dl', { class: 'lines' },
@@ -160,6 +168,9 @@ export async function mount(container) {
 
       h('div', { class: 'row-actions' },
         next && h('button', { class: 'btn btn--dark btn--sm', type: 'button', onClick: () => advance(o) }, ADVANCE_LABEL[next]),
+        !['delivered', 'cancelled'].includes(o.status)
+          && h('button', { class: 'btn btn--secondary btn--sm', type: 'button', onClick: () => openDeliveryFailure(o, render) },
+            o.status === 'not_delivered' ? 'Reprogramar' : 'No se pudo entregar'),
         o.status !== 'cancelled' && o.status !== 'delivered'
           && h('button', { class: 'btn btn--danger btn--sm', type: 'button', onClick: () => cancelOrder(o) }, 'Cancelar pedido')),
     );
@@ -179,8 +190,11 @@ export async function mount(container) {
 
   function statusSteps(o) {
     if (o.status === 'cancelled') return h('div', { class: 'steps' }, badge('danger', 'Cancelado'));
+    const attempts = o.delivery_attempts > 0 && h('span', { class: 'muted' },
+      `${o.delivery_attempts === 1 ? '1 intento fallido' : `${o.delivery_attempts} intentos fallidos`}. Último motivo: ${FAILURE_REASON[o.failure_reason]?.label ?? 'sin dato'}`);
+    if (o.status === 'not_delivered') return [h('div', { class: 'steps' }, badge('danger', STATUS.not_delivered.label)), attempts];
     const current = STATUS_FLOW.indexOf(o.status);
-    return h('div', { class: 'steps' }, STATUS_FLOW.map((s, i) => badge(i < current ? 'success' : i === current ? 'info' : 'neutral', STATUS[s].label)));
+    return [h('div', { class: 'steps' }, STATUS_FLOW.map((s, i) => badge(i < current ? 'success' : i === current ? 'info' : 'neutral', STATUS[s].label))), attempts];
   }
 
   const render = () => { renderTabs(); renderStats(); renderTable(); renderDetail(); };

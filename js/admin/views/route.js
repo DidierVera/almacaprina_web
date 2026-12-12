@@ -3,6 +3,7 @@ import { addDays, bogotaNow, dayName, formatLong, money } from '../../format.js'
 import { loadLeaflet, OSM_TILES } from '../../leaflet-loader.js';
 import { haversineKm, hubsOf } from '../../shipping.js';
 import { getSettings, listOrders, updateOrder } from '../api.js';
+import { openDeliveryFailure } from '../delivery-failure.js';
 import { badge, guarded, h, mapsLink, shortDay, toast, whatsappLink } from '../ui.js';
 
 const MAPS_LEG_STOPS = 10; // Google Maps accepts origin + 9 waypoints + destination per link
@@ -31,8 +32,8 @@ export async function mount(container) {
   const origin = hubs[0]; // where the draft route starts on the map
   const state = { orders, day: null, stops: [], dirty: false };
 
-  const days = [...new Set(orders.filter((o) => o.status !== 'cancelled' && o.delivery_date >= addDays(today, -7)).map((o) => o.delivery_date))].sort();
-  state.day = days.find((d) => d >= today) ?? days.at(-1) ?? null;
+  const deliveryDays = () => [...new Set(state.orders.filter((o) => o.status !== 'cancelled' && o.delivery_date >= addDays(today, -7)).map((o) => o.delivery_date))].sort();
+  state.day = deliveryDays().find((d) => d >= today) ?? deliveryDays().at(-1) ?? null;
 
   const tabsEl = h('div', { class: 'toolbar', style: 'margin:0' });
   const summaryEl = h('div', { class: 'stats' });
@@ -64,10 +65,12 @@ export async function mount(container) {
     state.dirty = false; // nothing to save until the owner reorders (a first draft by proximity is still shown)
   }
 
-  const pending = () => state.stops.filter((o) => o.status !== 'delivered');
+  const isDone = (o) => o.status === 'delivered' || o.status === 'not_delivered'; // nothing left to do on this day
+  const pending = () => state.stops.filter((o) => !isDone(o));
 
   /* ---------- rendering ---------- */
   function renderTabs() {
+    const days = deliveryDays();
     tabsEl.replaceChildren(...days.map((d) => h('button', { class: 'day-chip', type: 'button', 'aria-pressed': String(d === state.day),
       onClick: () => { if (state.dirty && !confirm('Tienes cambios sin guardar en el orden. ¿Descartarlos?')) return; state.day = d; refresh(); } }, shortDay(d, dayName))));
     if (!days.length) tabsEl.replaceChildren(h('p', { class: 'muted' }, 'No hay entregas programadas.'));
@@ -75,11 +78,13 @@ export async function mount(container) {
 
   function renderSummary() {
     const stat = (label, value, sub) => h('div', { class: 'stat' }, h('span', { class: 'stat__label' }, label), h('span', { class: 'stat__value' }, value), h('span', { class: 'stat__sub' }, sub));
-    const cash = state.stops.filter((o) => o.payment_method === 'cash_on_delivery' && o.payment_status !== 'paid' && o.status !== 'delivered');
+    const cash = pending().filter((o) => o.payment_method === 'cash_on_delivery' && o.payment_status !== 'paid');
+    const delivered = state.stops.filter((o) => o.status === 'delivered').length;
+    const failed = state.stops.filter((o) => o.status === 'not_delivered').length;
     const kmTotal = state.stops.reduce((s, o) => s + Number(o.km), 0);
     summaryEl.replaceChildren(
       stat('Paradas', String(state.stops.length), state.day ? formatLong(state.day).toLowerCase() : '—'),
-      stat('Por entregar', String(pending().length), `${state.stops.length - pending().length} entregadas`),
+      stat('Por entregar', String(pending().length), `${delivered} entregadas${failed ? ` · ${failed} sin entregar` : ''}`),
       stat('Por cobrar', money(cash.reduce((s, o) => s + o.total, 0)), `${cash.length} contraentrega`),
       stat('Distancia a domicilios', `${Math.round(kmTotal)} km`, 'suma de cada pedido desde el punto de origen'));
   }
@@ -96,14 +101,16 @@ export async function mount(container) {
       return;
     }
     listEl.replaceChildren(...state.stops.map((o, i) => {
-      const done = o.status === 'delivered';
+      const done = isDone(o);
       const owes = o.payment_method === 'cash_on_delivery' && o.payment_status !== 'paid';
       const items = (o.order_items ?? []).map((it) => `${it.qty} × ${it.name}`).join(', ');
       return h('li', { class: `stop card${done ? ' stop--done' : ''}` },
         h('span', { class: 'stop__num', 'aria-hidden': 'true' }, String(i + 1)),
         h('div', { class: 'stop__body' },
           h('div', { class: 'stop__head' }, h('strong', {}, o.customer_name), o.number && h('span', { class: 'muted' }, `#${o.number}`),
-            done ? badge('success', 'Entregado') : owes ? badge('warning', `Cobrar ${money(o.total)}`) : null),
+            o.status === 'delivered' ? badge('success', 'Entregado') : o.status === 'not_delivered' ? badge('danger', 'No entregado')
+              : owes ? badge('warning', `Cobrar ${money(o.total)}`) : null,
+            !done && o.delivery_attempts > 0 && badge('neutral', 'Reprogramado')),
           h('span', {}, `${o.address}, ${o.neighborhood}${o.city ? `, ${o.city}` : ''}`),
           o.hub && h('span', { class: 'muted' }, `Zona: ${o.hub}`),
           o.notes && h('span', { class: 'muted' }, o.notes),
@@ -112,7 +119,9 @@ export async function mount(container) {
             h('a', { class: 'btn btn--secondary btn--sm', href: mapsLink(o.lat, o.lng), target: '_blank', rel: 'noopener' }, 'Mapa'),
             h('a', { class: 'btn btn--secondary btn--sm', href: whatsappLink(o.customer_phone), target: '_blank', rel: 'noopener' }, 'WhatsApp'),
             h('a', { class: 'btn btn--secondary btn--sm', href: `tel:${o.customer_phone.replace(/\s/g, '')}` }, 'Llamar'),
-            !done && h('button', { class: 'btn btn--dark btn--sm', type: 'button', onClick: () => markDelivered(o) }, 'Entregado'))),
+            !done && h('button', { class: 'btn btn--dark btn--sm', type: 'button', onClick: () => markDelivered(o) }, 'Entregado'),
+            o.status !== 'delivered' && h('button', { class: 'btn btn--secondary btn--sm', type: 'button', onClick: () => openDeliveryFailure(o, afterFailure) },
+              o.status === 'not_delivered' ? 'Reprogramar' : 'No entregado'))),
         h('div', { class: 'stop__move' },
           h('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Subir parada ${i + 1}`, disabled: i === 0, onClick: () => move(i, -1) }, '↑'),
           h('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Bajar parada ${i + 1}`, disabled: i === state.stops.length - 1, onClick: () => move(i, 1) }, '↓')));
@@ -155,7 +164,7 @@ export async function mount(container) {
     state.stops.forEach((o, i) => {
       const p = [o.lat, o.lng];
       points.push(p);
-      L.marker(p, { icon: L.divIcon({ className: `route-pin${o.status === 'delivered' ? ' route-pin--done' : ''}`, html: String(i + 1), iconSize: [28, 28] }), title: `${i + 1}. ${o.customer_name}` }).addTo(layer);
+      L.marker(p, { icon: L.divIcon({ className: `route-pin${isDone(o) ? ' route-pin--done' : ''}`, html: String(i + 1), iconSize: [28, 28] }), title: `${i + 1}. ${o.customer_name}` }).addTo(layer);
     });
     if (points.length > 1) {
       L.polyline(points, { color: '#5B6B3A', weight: 3, opacity: 0.8, dashArray: '6 6' }).addTo(layer);
@@ -188,6 +197,12 @@ export async function mount(container) {
     state.dirty = false;
     render();
     toast('Orden de la ruta guardado');
+  }
+
+  /** A rescheduled order leaves this day; the order of the other stops (even unsaved) is kept. */
+  function afterFailure() {
+    state.stops = state.stops.filter((o) => o.delivery_date === state.day);
+    render();
   }
 
   async function markDelivered(o) {

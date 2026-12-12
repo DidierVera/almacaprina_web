@@ -3,6 +3,7 @@
 
 export const CATEGORIES = [
   { id: 'all', label: 'Todo' },
+  { id: 'offer', label: 'Ofertas' },
   { id: 'cheese', label: 'Quesos' },
   { id: 'dairy', label: 'Lácteos' },
   { id: 'care', label: 'Cuidado' },

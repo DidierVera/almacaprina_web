@@ -53,9 +53,32 @@ try {
   check('lee ajustes', settings.status === 200 && !!settings.data.schedule);
   check('guarda ajuste (mismo valor)', (await call('PUT', '/api/admin/settings/schedule', { token, body: { value: settings.data.schedule } })).status === 200);
   check('clave desconocida â†’ 404', (await call('PUT', '/api/admin/settings/hack', { token, body: { value: {} } })).status === 404);
+  const savedRoutes = (await db.query("select value from public.settings where key = 'routes'")).rows[0];
   const r1 = await call('PUT', '/api/admin/settings/routes', { token, body: { value: [] } });
   check('routes como arreglo', r1.status === 200 && Array.isArray(r1.data.value));
-  await db.query("delete from public.settings where key = 'routes'");
+  // put back whatever routes were configured before the test
+  if (savedRoutes) await db.query("update public.settings set value = $1::jsonb where key = 'routes'", [JSON.stringify(savedRoutes.value)]);
+  else await db.query("delete from public.settings where key = 'routes'");
+
+  // Failed delivery and reschedule, on a throwaway order
+  const { rows: [temp] } = await db.query(`
+    insert into public.orders (customer_name, customer_phone, address, neighborhood, lat, lng, km, delivery_date, payment_method, status)
+    values ('Prueba E2E', '3000000000', 'Calle 1', 'Centro', 6.35, -75.5, 5, current_date, 'cash_on_delivery', 'out_for_delivery') returning id, token`);
+  try {
+    const patch = (body) => call('PATCH', `/api/admin/orders/${temp.id}`, { token, body });
+    check('motivo inválido → 400', (await patch({ status: 'not_delivered', failure_reason: 'x' })).status === 400);
+    const failed = await patch({ status: 'not_delivered', failure_reason: 'not_home' });
+    check('no entregado cuenta el intento', failed.data?.status === 'not_delivered' && failed.data.delivery_attempts === 1);
+    check('repetirlo no suma otro intento', (await patch({ status: 'not_delivered' })).data?.delivery_attempts === 1);
+    check('fecha pasada → 400', (await patch({ delivery_date: '2020-01-01' })).status === 400);
+    check('fecha inexistente → 400', (await patch({ delivery_date: '2099-02-31' })).status === 400);
+    const moved = await patch({ status: 'confirmed', delivery_date: '2099-03-01', route_position: null });
+    check('reprograma', moved.data?.delivery_date === '2099-03-01' && moved.data.status === 'confirmed' && moved.data.delivery_attempts === 1);
+    const tracked = await call('GET', `/api/orders/${temp.token}/status`);
+    check('seguimiento informa el intento', tracked.data?.attempts === 1 && tracked.data.failureReason === 'not_home');
+  } finally {
+    await db.query('delete from public.orders where id = $1', [temp.id]);
+  }
 } finally {
   await db.query('delete from public.admin_users where email = $1', [email]);
   await db.end();

@@ -107,7 +107,7 @@ export function syncCard(card) {
     const qty = cart.qty(holder.dataset.id);
     holder.querySelector('output').textContent = qty;
     holder.querySelector('[data-act="dec"]').disabled = qty === 0;
-    holder.querySelector('[data-act="inc"]').disabled = qty >= cart.MAX_QTY;
+    holder.querySelector('[data-act="inc"]').disabled = qty >= (Number(holder.dataset.max) || cart.MAX_QTY); // offers may have a lower limit
   }
 }
 

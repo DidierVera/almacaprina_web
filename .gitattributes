@@ -1,0 +1,4 @@
+# Shell scripts and server configuration run on Linux: keep Unix line endings
+*.sh text eol=lf
+deploy/*.service text eol=lf
+deploy/nginx.conf text eol=lf

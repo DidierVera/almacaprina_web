@@ -9,7 +9,8 @@ const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const categoryLabel = (id) => CATEGORY_OPTIONS.find((c) => c.id === id)?.label ?? id;
 
 export async function mount(container) {
-  let products = await listProducts();
+  const catalog = async () => (await listProducts()).filter((p) => !p.offer_ends_at); // offers have their own screen
+  let products = await catalog();
   let openDialog = null;
 
   const tbody = h('tbody');
@@ -41,7 +42,7 @@ export async function mount(container) {
         if (!row) { e.target.value = String(p.price); return; }
         p.price = row.price;
         toast(`${p.name}: ${money(p.price)}`);
-        if (await offerGroupPrice(p, value)) { products = await listProducts(); render(); }
+        if (await offerGroupPrice(p, value)) { products = await catalog(); render(); }
       } });
 
     const toggle = (field, label) => switchInput({ checked: p[field], label: `${label}: ${p.name}`, onChange: async (checked, input) => {
@@ -155,13 +156,13 @@ export async function mount(container) {
       }, 'No pudimos guardar el producto. Revisa los datos e inténtalo de nuevo.');
       saveBtn.disabled = false; saveBtn.textContent = 'Guardar';
       if (!saved) return;
-      products = await listProducts();
+      products = await catalog();
       if (saved.price !== (product?.price ?? saved.price)) { // price changed on an existing product
-        if (await offerGroupPrice(saved, saved.price)) products = await listProducts();
+        if (await offerGroupPrice(saved, saved.price)) products = await catalog();
       } else if (isNew && saved.variant_group) {
         // A new flavor joins its group at the group's price, so the customer never sees mixed prices by accident.
         const sibling = products.find((o) => o.variant_group === saved.variant_group && o.id !== saved.id);
-        if (sibling && sibling.price !== saved.price) await offerGroupPrice(saved, saved.price) && (products = await listProducts());
+        if (sibling && sibling.price !== saved.price) await offerGroupPrice(saved, saved.price) && (products = await catalog());
       }
       render();
       dialog.close();

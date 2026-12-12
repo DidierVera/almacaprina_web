@@ -9,6 +9,7 @@ import { POLICY_VERSION } from './legal.js';
 import { feeForKm, hubsOf, nearestHub, roadKm, routeFor, routesOf } from './shipping.js';
 import { createOrder, getConfig, getProducts } from './store.js';
 import { groupProducts } from './catalog.js';
+import { isOffer, offerCard } from './ui/offer-card.js';
 import { bindSteppers, productCard, productGroupCard } from './ui/product-card.js';
 
 const $ = (id) => document.getElementById(id);
@@ -56,6 +57,8 @@ const cartLines = () => cart.entries()
   .filter((line) => line.product);
 const subtotal = () => cartLines().reduce((sum, l) => sum + l.product.price * l.qty, 0);
 const shippingFee = () => (state.shipping?.covered ? state.shipping.fee : 0);
+/** The latest delivery day allowed by the offers in the cart, or null. */
+const offerDeadline = () => cartLines().map((l) => l.product.offer_deliver_by).filter(Boolean).sort()[0] ?? null;
 
 function keyValueRow(label, value, className = '') {
   const row = document.createElement('div');
@@ -92,7 +95,7 @@ function go(step) { location.hash = step; }
 function resolveStep(requested) {
   let step = STEPS.includes(requested) ? requested : 'products';
   if ((step === 'details' || step === 'payment') && cart.units() === 0) step = 'products';
-  if (step === 'payment' && !(form.checkValidity() && state.shipping?.covered && (!hasRoutes() || state.deliveryDate))) step = 'details';
+  if (step === 'payment' && !(form.checkValidity() && state.shipping?.covered && (!(hasRoutes() || offerDeadline()) || state.deliveryDate))) step = 'details';
   if (step === 'confirmation' && !state.order) step = 'products';
   return step;
 }
@@ -150,9 +153,12 @@ function renderChips() {
 
 function renderProducts() {
   const shown = products.filter((p) => state.filter === 'all' || p.category === state.filter);
-  productList.replaceChildren(...groupProducts(shown).map((item) => (item.type === 'group'
-    ? productGroupCard(item)
-    : productCard(item.product))));
+  productList.replaceChildren(
+    ...shown.filter(isOffer).map((p) => offerCard(p, renderBar)), // offers first
+    ...groupProducts(shown.filter((p) => !isOffer(p))).map((item) => (item.type === 'group'
+      ? productGroupCard(item)
+      : productCard(item.product))),
+  );
   if (!shown.length) {
     const li = document.createElement('li'); li.className = 'empty muted'; li.textContent = 'Pronto habrá productos aquí.';
     productList.append(li);
@@ -191,11 +197,14 @@ function renderDelivery() {
       return;
     }
   }
-  const dates = chooseableDeliveryDates(schedule);
+  const deadline = offerDeadline();
+  const dates = chooseableDeliveryDates(schedule).filter((d) => !deadline || d <= deadline);
   if (!dates.length) {
     box.replaceChildren();
     state.deliveryDate = null;
-    $('deliveryNote').textContent = 'Te escribiremos para acordar la fecha de entrega.';
+    $('deliveryNote').textContent = deadline
+      ? `Tu oferta se entrega a más tardar el ${formatLong(deadline).toLowerCase()} y no llegamos a tu zona antes de esa fecha. Quita la oferta del pedido o escríbenos por WhatsApp.`
+      : 'Te escribiremos para acordar la fecha de entrega.';
     return;
   }
   if (!dates.includes(state.deliveryDate)) state.deliveryDate = dates[0];
@@ -659,6 +668,10 @@ $('nextBtn').addEventListener('click', () => {
       else if (!state.shipping) $('locationText').textContent = 'Estamos calculando tu domicilio, un momento…';
       card.scrollIntoView({ block: 'center', behavior: 'smooth' });
       $('locationBtn').focus({ preventScroll: true });
+      return;
+    }
+    if (offerDeadline() && !state.deliveryDate) { // the note above explains why there is no date
+      $('deliveryNote').scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
     saveCustomer();

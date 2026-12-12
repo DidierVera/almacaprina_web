@@ -136,6 +136,11 @@ dialog.drawer::backdrop { background: rgba(34, 35, 28, .45); }
 .drawer__head h2 { flex: 1; font-size: 1.5rem; color: var(--brand-olive); }
 .drawer__foot { display: flex; gap: 12px; margin-top: 12px; }
 .drawer__img { display: flex; gap: 14px; align-items: center; margin-bottom: 16px; }
+.choices { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.choices legend { font-weight: 600; font-size: .9375rem; margin-bottom: 8px; }
+.choice { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 48px; padding: 10px 14px; background: var(--surface-white); border: 1.5px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.choice:has(input[type="radio"]:checked) { border-color: var(--brand-olive); }
+.choice input[type="date"] { margin-left: auto; padding: 6px 10px; border: 1.5px solid var(--border); border-radius: var(--radius-sm); }
 
 /* ---------- Delivery calendar ---------- */
 .week { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 0; border-top: 1px solid var(--border); }

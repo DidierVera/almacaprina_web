@@ -22,10 +22,18 @@ export const getProducts = memoize(async () => {
   // The text columns are newer: if the database was not upgraded yet, the store still works with fewer columns.
   const query = (columns) => select('products', `select=${columns}&active=eq.true&order=sort.asc`);
   const TEXT = 'description,nutrition,long_description,ideal_for,storage';
-  const rows = await query(`${PRODUCT_COLUMNS},${TEXT}`)
+  const OFFER = 'compare_at_price,offer_ends_at,offer_stock,offer_max_per_order,offer_deliver_by';
+  const rows = await query(`${PRODUCT_COLUMNS},${TEXT},${OFFER}`)
+    .catch(() => query(`${PRODUCT_COLUMNS},${TEXT}`))
     .catch(() => query(`${PRODUCT_COLUMNS},description,nutrition`))
     .catch(() => query(PRODUCT_COLUMNS));
-  return rows.map(({ image_url: image, ...p }) => ({ ...p, image }));
+  let remaining = new Map(); // units left of the offers that have a limit
+  if (rows.some((p) => p.offer_stock != null)) {
+    remaining = new Map((await rpc('offers_remaining').catch(() => [])).map((r) => [r.product_id, r.remaining]));
+  }
+  return rows
+    .filter((p) => p.offer_stock == null || (remaining.get(p.id) ?? 0) > 0) // a sold-out offer is hidden
+    .map(({ image_url: image, ...p }) => ({ ...p, image, ...(p.offer_stock != null ? { offer_remaining: remaining.get(p.id) } : {}) }));
 });
 
 export const getConfig = memoize(async () => {
@@ -38,7 +46,7 @@ export const getConfig = memoize(async () => {
 /** "Most ordered": units sold in the last 90 days; falls back to featured products when there is no history. */
 export async function getTopProducts(limit = 4) {
   const [products, ranking] = await Promise.all([
-    getProducts(),
+    getProducts().then((list) => list.filter((p) => !p.offer_ends_at)), // offers have their own section
     (OWN_API ? api(`/api/top-products?limit=${limit}`) : rpc('top_products', { p_limit: limit }))
       .catch(() => []), // ranking is optional: never block the page
   ]);

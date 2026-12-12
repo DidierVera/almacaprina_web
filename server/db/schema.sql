@@ -62,6 +62,20 @@ begin
 exception when duplicate_object then null;
 end $$;
 
+-- Offers: a product with a time window. Optional previous price, units available, limit per order and latest delivery day.
+alter table public.products add column if not exists offer_starts_at timestamptz;
+alter table public.products add column if not exists offer_ends_at timestamptz;
+alter table public.products add column if not exists compare_at_price integer check (compare_at_price > 0);
+alter table public.products add column if not exists offer_stock integer check (offer_stock > 0);
+alter table public.products add column if not exists offer_max_per_order integer check (offer_max_per_order between 1 and 20);
+alter table public.products add column if not exists offer_deliver_by date;
+do $$
+begin
+  alter table public.products add constraint products_offer_window check (
+    (offer_starts_at is null) = (offer_ends_at is null) and (offer_ends_at is null or offer_ends_at > offer_starts_at)
+  );
+exception when duplicate_object then null;
+end $$;
 
 create table if not exists public.price_history (
   id         bigint generated always as identity primary key,
@@ -91,6 +105,21 @@ drop trigger if exists products_price_log on public.products;
 create trigger products_price_log
   after insert or update of price on public.products
   for each row execute function public.log_price_change();
+
+-- Extra phones that receive the order messages (the main one is TELEGRAM_CHAT_ID in server/.env).
+-- Private: never put them in `settings`, which the public can read.
+create table if not exists public.telegram_recipients (
+  id       integer generated always as identity primary key,
+  chat_id  text not null unique,
+  name     text not null,
+  added_at timestamptz not null default now()
+);
+-- One-time codes of the "link a phone" links (they expire in minutes)
+create table if not exists public.telegram_link_codes (
+  code       text primary key,
+  name       text not null,
+  expires_at timestamptz not null
+);
 
 -- ---------------------------------------------------------------------
 -- 3. Settings (delivery calendar, shipping, payments, business)
@@ -149,6 +178,31 @@ alter table public.orders add column if not exists city text;  -- for databases 
 alter table public.orders add column if not exists hub text;   -- for databases created before hubs existed
 alter table public.orders add column if not exists consent_at timestamptz;
 alter table public.orders add column if not exists consent_version text;
+
+-- Failed deliveries: the order can be marked "not delivered" and given a new delivery date
+alter table public.orders add column if not exists failure_reason text
+  check (failure_reason in ('not_home','wrong_address','no_answer','other'));
+alter table public.orders add column if not exists delivery_attempts integer not null default 0;
+alter table public.orders drop constraint if exists orders_status_check;
+alter table public.orders add constraint orders_status_check
+  check (status in ('received','confirmed','preparing','out_for_delivery','delivered','not_delivered','cancelled'));
+
+create or replace function public.count_failed_delivery()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.status = 'not_delivered' and old.status is distinct from 'not_delivered' then
+    new.delivery_attempts := old.delivery_attempts + 1;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists orders_failed_delivery on public.orders;
+create trigger orders_failed_delivery before update on public.orders
+  for each row execute function public.count_failed_delivery();
+
 create index if not exists orders_delivery_idx on public.orders (delivery_date, route_position);
 create index if not exists orders_phone_idx on public.orders (customer_phone, created_at);
 
@@ -263,6 +317,16 @@ $$;
 --      payment:  {method: 'transfer'|'cash_on_delivery', proofPath}
 --    }
 -- ---------------------------------------------------------------------
+create or replace function public.offer_units_sold(p_id text)
+returns integer
+language sql stable
+set search_path = public
+as $$
+  select coalesce(sum(i.qty), 0)::integer
+    from public.order_items i join public.orders o on o.id = i.order_id
+   where i.product_id = p_id and o.status <> 'cancelled';
+$$;
+
 create or replace function public.create_order(payload jsonb)
 returns jsonb
 language plpgsql security definer
@@ -443,6 +507,18 @@ begin
     if v_qty is null or v_qty not between 1 and 20 then raise exception 'INVALID_QUANTITY'; end if;
     select * into p from public.products where id = it->>'id' and active;
     if not found then raise exception 'PRODUCT_UNAVAILABLE'; end if;
+    if p.offer_ends_at is not null then -- an offer: its rules are checked here, the countdown in the browser is only a display
+      if now() < p.offer_starts_at or now() >= p.offer_ends_at then raise exception 'OFFER_ENDED'; end if;
+      if p.offer_deliver_by is not null and v_date > p.offer_deliver_by then raise exception 'OFFER_DELIVERY_DATE'; end if;
+      if p.offer_max_per_order is not null and (select sum((x->>'qty')::integer)
+           from jsonb_array_elements(payload->'items') x where x->>'id' = p.id) > p.offer_max_per_order then
+        raise exception 'OFFER_LIMIT';
+      end if;
+      if p.offer_stock is not null then
+        perform 1 from public.products where id = p.id for update; -- two orders cannot take the last units at once
+        if public.offer_units_sold(p.id) + v_qty > p.offer_stock then raise exception 'OFFER_SOLD_OUT'; end if;
+      end if;
+    end if;
     insert into public.order_items (order_id, product_id, name, unit_price, qty)
     values (v_order.id, p.id, p.name, p.price, v_qty);
     v_sub := v_sub + p.price * v_qty;
@@ -468,6 +544,7 @@ as $$
     'number', o.number, 'status', o.status, 'paymentStatus', o.payment_status,
     'deliveryDate', o.delivery_date, 'total', o.total,
     'shippingFee', o.shipping_fee, 'paymentMethod', o.payment_method,
+    'attempts', o.delivery_attempts, 'failureReason', o.failure_reason,
     'items', (select coalesce(jsonb_agg(jsonb_build_object('name', i.name, 'qty', i.qty, 'unitPrice', i.unit_price)), '[]'::jsonb)
                 from public.order_items i where i.order_id = o.id)
   )

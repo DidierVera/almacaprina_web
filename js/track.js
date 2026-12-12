@@ -21,6 +21,12 @@ const PAYMENT_TEXT = {
   rejected: 'No pudimos validar tu comprobante. Escríbenos por WhatsApp para resolverlo.',
 };
 
+const FAILURE_TEXT = {
+  not_home: ' porque no encontramos a nadie en la dirección',
+  wrong_address: ' porque no pudimos ubicar la dirección',
+  no_answer: ' porque no logramos comunicarnos contigo',
+};
+
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -52,7 +58,13 @@ function render(order) {
 
   if (order.status === 'cancelled') {
     nodes.push(el('p', 'notice notice--error', 'Este pedido fue cancelado. Si crees que es un error, escríbenos por WhatsApp.'));
+  } else if (order.status === 'not_delivered') {
+    const reason = FAILURE_TEXT[order.failureReason] ?? '';
+    nodes.push(el('p', 'notice notice--error', `No pudimos entregar tu pedido${reason}. Te escribiremos para acordar una nueva fecha.`));
   } else {
+    if (order.attempts > 0 && order.status !== 'delivered') {
+      nodes.push(el('p', 'notice', `Reprogramamos tu entrega para el ${formatLong(order.deliveryDate).toLowerCase()}.`));
+    }
     const current = STEPS.findIndex((s) => s.id === order.status);
     const list = el('ol', 'timeline');
     STEPS.forEach((step, i) => {
@@ -75,7 +87,7 @@ function render(order) {
     div.append(el('dt', '', label), el('dd', '', value));
     return div;
   };
-  if (order.status !== 'cancelled' && order.status !== 'delivered') info.append(row('Entrega', formatLong(order.deliveryDate)));
+  if (!['cancelled', 'delivered', 'not_delivered'].includes(order.status)) info.append(row('Entrega', formatLong(order.deliveryDate)));
   else if (order.status === 'delivered') info.append(row('Entregado el día', formatLong(order.deliveryDate)));
   const pay = paymentLine(order);
   if (pay) info.append(row('Pago', pay));

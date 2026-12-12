@@ -85,6 +85,17 @@ button { cursor: pointer; }
 .stepper button[disabled] { opacity: .35; cursor: default; }
 .stepper output { min-width: 22px; text-align: center; font-weight: 600; }
 
+/* ---------- Offers: the whole flyer on top, then price and countdown ---------- */
+.offer-card { flex-direction: column; border: 2px solid var(--brand-terracotta); }
+.offer-card .product-card__img { width: 100%; height: auto; }
+.offer-card__zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.offer-card .product-card__img img { height: auto; max-height: 480px; object-fit: contain; }
+.offer-card__countdown { align-self: flex-start; margin: 0 0 6px; padding: 3px 10px; border-radius: var(--radius-pill); background: #F7E6DC; color: var(--brand-terracotta-dark); font-size: .8125rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.price-before { color: var(--text-muted); font-size: .875rem; }
+.offer-viewer { width: min(640px, 94vw); max-height: 94vh; padding: 12px; border: 0; border-radius: var(--radius-md); background: var(--bg-cream); text-align: center; }
+.offer-viewer img { max-width: 100%; max-height: calc(94vh - 90px); margin: 0 auto 10px; display: block; }
+.offer-viewer::backdrop { background: rgba(34, 35, 28, .7); }
+
 /* ---------- Forms ---------- */
 .field { display: grid; gap: 6px; margin-bottom: 16px; }
 .field label { font-weight: 600; font-size: .9375rem; }
