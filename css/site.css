@@ -74,6 +74,10 @@ html { scroll-behavior: smooth; }
 .contact a { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; text-decoration: none; background: var(--surface-white); border-radius: var(--radius-md); }
 .contact a strong { color: var(--brand-olive); }
 .contact__area { margin-top: 12px; }
+.location { margin-top: 32px; display: grid; gap: 12px; }
+.location h2 { margin-bottom: 0; }
+.location__map { display: block; width: 100%; height: 320px; border: 0; border-radius: var(--radius-md); background: var(--surface-sand); }
+.location__link { justify-self: start; }
 
 /* ---------- Footer ---------- */
 .footer { margin-top: 48px; background: var(--brand-olive); color: var(--text-on-dark); padding: 32px 0 40px; }
